@@ -13,7 +13,7 @@ NOW = datetime(2026, 12, 5, 12, 0)
 
 
 class FakeRepo:
-    def __init__(self): self.rows, self.next = [], 1
+    def __init__(self): self.rows, self.next, self.replies_, self.votes = [], 1, {}, set()
     def get(self, i): return next((r for r in self.rows if r.id == i), None)
     def by_user(self, pid, uid): return next((r for r in self.rows if r.product_id == pid and r.user_id == uid), None)
     def approved(self, pid, limit, offset): return [r for r in self.rows if r.product_id == pid and r.status == APPROVED][offset:offset + limit]
@@ -22,6 +22,20 @@ class FakeRepo:
         for r in self.rows:
             if r.product_id == pid and r.status == APPROVED: out[r.rating] = out.get(r.rating, 0) + 1
         return out
+    replies_, votes = {}, set()
+    def ratings(self, ids):
+        out = {}
+        for pid in ids:
+            rs = [r.rating for r in self.rows if r.product_id == pid and r.status == APPROVED]
+            if rs: out[pid] = (len(rs), sum(rs) / len(rs))
+        return out
+    def replies(self, ids): return {i: self.replies_[i] for i in ids if i in self.replies_}
+    def set_reply(self, rid, body, at): self.replies_[rid] = SimpleNamespace(body=body, replied_at=at)
+    def remove_reply(self, rid): return self.replies_.pop(rid, None) is not None
+    def helpful_counts(self, ids): return {i: sum(1 for v in self.votes if v[0] == i) for i in ids if any(v[0] == i for v in self.votes)}
+    def voted(self, uid, ids): return {i for (i, u) in self.votes if u == uid and i in ids}
+    def add_vote(self, rid, uid, at): self.votes.add((rid, uid))
+    def remove_vote(self, rid, uid): self.votes.discard((rid, uid))
     def add(self, r): r.id = self.next; self.next += 1; self.rows.append(r); return r
     def delete(self, r): self.rows.remove(r)
     def commit(self): pass
@@ -99,7 +113,7 @@ def test_public_view_never_exposes_the_customer():
     _, service = _service(ReviewConfig(auto_publish=True))
     service.submit(7, 5, 5, "t", BODY, "Mario", "Rossi")
     view = service.published(5)["reviews"][0]
-    assert set(view) == {"id", "rating", "title", "body", "author", "verified", "date"} and view["author"] == "Mario R."
+    assert set(view) == {"id", "rating", "title", "body", "author", "verified", "date", "reply", "helpful"} and view["author"] == "Mario R."
 
 
 def test_helpers():
@@ -243,3 +257,49 @@ def test_request_settings_are_bounded():
     assert ReviewConfig.from_settings({"product_reviews_request_delay_days": "999"}).request_delay_days == 60
     assert ReviewConfig.from_settings({"product_reviews_request_delay_days": "x"}).request_delay_days == 7
     assert ReviewConfig.from_settings({}).request_requires_consent is True
+
+
+# ---- listing ratings, shop replies, helpful votes --------------------------------------------------
+
+def _published(service, user=1, product=5, rating=5):
+    review = service.submit(user, product, rating, None, BODY, "A", "B")
+    service.moderate(review.id, APPROVED)
+    return review
+
+
+def test_ratings_of_many_products_count_only_published_reviews():
+    _, service = _service(ReviewConfig(require_purchase=False))
+    _published(service, 1, 5, 5)
+    _published(service, 2, 5, 4)
+    service.submit(3, 5, 1, None, BODY, "A", "B")  # still pending: not counted
+    service.submit(1, 6, 3, None, BODY, "A", "B")  # pending on another product
+    assert service.ratings([5, 6, 7, 5, -1, 0]) == {"5": {"average": 4.5, "count": 2}}
+    assert service.ratings(list(range(1000, 1200)))  == {}
+
+
+def test_shop_reply_is_cleaned_shown_and_removable():
+    _, service = _service()
+    review = _published(service)
+    with pytest.raises(DomainValidationError):
+        service.reply(review.id, " x ")
+    with pytest.raises(EntityNotFoundError):
+        service.reply(999, "Thank you!")
+    assert service.reply(review.id, "  Thank you\x00 so much!  ")["body"] == "Thank you so much!"
+    assert service.published(5)["reviews"][0]["reply"] == {"body": "Thank you so much!", "date": "2026-12-05"}
+    service.remove_reply(review.id)
+    assert service.published(5)["reviews"][0]["reply"] is None
+
+
+def test_helpful_votes_one_per_customer_not_on_own_or_unpublished_reviews():
+    _, service = _service(ReviewConfig(require_purchase=False))
+    review = _published(service, user=1)
+    assert service.vote(review.id, 2) == 1 and service.vote(review.id, 2) == 1  # voting twice counts once
+    assert service.vote(review.id, 3) == 2
+    assert service.my_votes(2, [review.id, 77]) == [review.id]
+    assert service.published(5)["reviews"][0]["helpful"] == 2
+    assert service.vote(review.id, 2, helpful=False) == 1
+    with pytest.raises(BusinessRuleViolationError):
+        service.vote(review.id, 1)
+    pending = service.submit(4, 6, 5, None, BODY, "A", "B")
+    with pytest.raises(EntityNotFoundError):
+        service.vote(pending.id, 2)

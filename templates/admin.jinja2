@@ -21,19 +21,30 @@
 (function productReviewsAdmin() {
   var BASE = '/api/v1/plugins/product_reviews/admin/reviews';
   var list = document.getElementById('prList'), filter = document.getElementById('prFilter'), notice = document.getElementById('prNotice'), counts = document.getElementById('prCounts');
-  var T = { approve: {{ _('Approve') | tojson }}, reject: {{ _('Reject') | tojson }}, remove: {{ _('Delete') | tojson }}, verified: {{ _('Verified purchase') | tojson }}, empty: {{ _('No reviews here.') | tojson }} };
+  var T = { approve: {{ _('Approve') | tojson }}, reject: {{ _('Reject') | tojson }}, remove: {{ _('Delete') | tojson }}, verified: {{ _('Verified purchase') | tojson }}, empty: {{ _('No reviews here.') | tojson }}, reply: {{ _('Reply') | tojson }}, editReply: {{ _('Edit reply') | tojson }}, removeReply: {{ _('Remove reply') | tojson }}, replyLabel: {{ _('Public reply from the shop') | tojson }}, send: {{ _('Publish reply') | tojson }}, helpful: {{ _('found helpful') | tojson }} };
   function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
   function btn(label, fn) { var b = el('button', 'px-2 py-1 text-xs rounded-md border border-white/15 text-slate-200 hover:bg-white/5', label); b.type = 'button'; b.addEventListener('click', fn); return b; }
   async function act(url, options) { var res = await ZenUI.api.request(url, options); notice.textContent = res.ok ? '' : (res.message || ''); if (res.ok) load(); }
+  function editor(li, r) {
+    if (li.querySelector('textarea')) return;
+    var box = el('div', 'space-y-2 pt-2'), area = el('textarea', 'w-full bg-slate-950 border border-white/10 rounded-md p-2 text-xs text-slate-200');
+    area.rows = 3; area.maxLength = 1000; area.value = r.reply ? r.reply.body : ''; area.setAttribute('aria-label', T.replyLabel);
+    box.append(area, btn(T.send, function () { act(BASE + '/' + r.id + '/reply', { method: 'PUT', body: { body: area.value } }); }));
+    li.appendChild(box); area.focus();
+  }
   function row(r) {
     var li = el('li', 'rounded-lg border border-white/10 p-3 space-y-1');
     li.appendChild(el('div', 'text-xs text-slate-400', r.product + ' · ' + r.author + ' · ' + (r.date || '') + (r.verified ? ' · ' + T.verified : '')));
     li.appendChild(el('div', 'text-amber-400', '★'.repeat(r.rating) + '☆'.repeat(5 - r.rating)));
     if (r.title) li.appendChild(el('div', 'text-sm font-semibold text-white', r.title));
     li.appendChild(el('p', 'text-xs text-slate-200 whitespace-pre-line', r.body));
+    if (r.helpful) li.appendChild(el('div', 'text-xs text-slate-400', r.helpful + ' ' + T.helpful));
+    if (r.reply) { var shown = el('div', 'text-xs text-slate-300 border-l-2 border-emerald-400/60 pl-2'); shown.appendChild(el('div', 'text-slate-400', T.replyLabel + ' · ' + r.reply.date)); shown.appendChild(el('p', 'whitespace-pre-line', r.reply.body)); li.appendChild(shown); }
     var actions = el('div', 'flex gap-2 pt-1');
     if (r.status !== 'APPROVED') actions.appendChild(btn(T.approve, function () { act(BASE + '/' + r.id + '/status', { method: 'POST', body: { status: 'APPROVED' } }); }));
     if (r.status !== 'REJECTED') actions.appendChild(btn(T.reject, function () { act(BASE + '/' + r.id + '/status', { method: 'POST', body: { status: 'REJECTED' } }); }));
+    actions.appendChild(btn(r.reply ? T.editReply : T.reply, function () { editor(li, r); }));
+    if (r.reply) actions.appendChild(btn(T.removeReply, function () { act(BASE + '/' + r.id + '/reply', { method: 'DELETE' }); }));
     actions.appendChild(btn(T.remove, function () { act(BASE + '/' + r.id, { method: 'DELETE' }); }));
     li.appendChild(actions);
     return li;

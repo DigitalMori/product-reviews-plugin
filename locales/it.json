@@ -44,5 +44,15 @@
   "Hi {name},": "Ciao {name},",
   "How did your order go? Your review helps other customers choose.": "Com'è andato il tuo ordine? La tua recensione aiuta gli altri clienti a scegliere.",
   "Stop these requests": "Interrompi queste richieste",
-  "How was your order?": "Com'è andato il tuo ordine?"
+  "How was your order?": "Com'è andato il tuo ordine?",
+  "reviews": "recensioni",
+  "Reply from the shop": "Risposta del negozio",
+  "Helpful": "Utile",
+  "people found this helpful": "persone l'hanno trovata utile",
+  "Reply": "Rispondi",
+  "Edit reply": "Modifica risposta",
+  "Remove reply": "Rimuovi risposta",
+  "Public reply from the shop": "Risposta pubblica del negozio",
+  "Publish reply": "Pubblica risposta",
+  "found helpful": "l'hanno trovata utile"
 }

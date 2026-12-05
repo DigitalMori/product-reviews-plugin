@@ -1,0 +1,67 @@
+// Product Reviews plugin: stars on the product cards of listings, carousels and saved layouts.
+// Uses the core card extension point: [data-product-id] on a card and an empty [data-product-card-extras] slot inside it.
+(function zenshopCardRatings() {
+    const API = '/api/v1/plugins/product_reviews/ratings';
+    const T = { outOf: {{ _('out of 5') | tojson }}, reviews: {{ _('reviews') | tojson }} };
+    const BATCH = 60;
+    const known = new Map();      // product id -> {average, count} | null (no reviews)
+    let timer = 0;
+
+    function stars(n) { return '★'.repeat(n) + '☆'.repeat(5 - n); }
+
+    function slotOf(card) { return card.querySelector('[data-product-card-extras]'); }
+
+    function paint(card, rating) {
+        const slot = slotOf(card);
+        if (!slot || !rating || slot.querySelector('.zsr-card-rating')) return;
+        const box = document.createElement('div');
+        box.className = 'zsr-card-rating';
+        box.setAttribute('role', 'img');
+        box.setAttribute('aria-label', rating.average.toFixed(1) + ' ' + T.outOf + ' (' + rating.count + ' ' + T.reviews + ')');
+        const s = document.createElement('span');
+        s.className = 'zsr-card-stars'; s.setAttribute('aria-hidden', 'true'); s.textContent = stars(Math.round(rating.average));
+        const c = document.createElement('span');
+        c.className = 'zsr-card-count'; c.setAttribute('aria-hidden', 'true'); c.textContent = ' (' + rating.count + ')';
+        box.append(s, c);
+        slot.appendChild(box);
+    }
+
+    function pending() {
+        return Array.from(document.querySelectorAll('[data-product-id]')).filter((card) => slotOf(card) && !card.hasAttribute('data-zsr-done'));
+    }
+
+    async function run() {
+        timer = 0;
+        const cards = pending();
+        if (!cards.length) return;
+        const want = [];
+        cards.forEach((card) => {
+            const id = parseInt(card.getAttribute('data-product-id'), 10);
+            if (!(id > 0)) { card.setAttribute('data-zsr-done', '1'); return; }
+            if (known.has(id)) { paint(card, known.get(id)); card.setAttribute('data-zsr-done', '1'); }
+            else if (want.indexOf(id) < 0) want.push(id);
+        });
+        for (let i = 0; i < want.length; i += BATCH) {
+            const ids = want.slice(i, i + BATCH);
+            try {
+                const res = await fetch(API + '?ids=' + ids.join(','), { credentials: 'same-origin' });
+                if (!res.ok) continue;
+                const data = await res.json();
+                ids.forEach((id) => known.set(id, data[String(id)] || null));
+            } catch (_) { /* stars are an extra: a failed call just leaves the card as it was */ }
+        }
+        pending().forEach((card) => {
+            const id = parseInt(card.getAttribute('data-product-id'), 10);
+            if (known.has(id)) { paint(card, known.get(id)); card.setAttribute('data-zsr-done', '1'); }
+        });
+    }
+
+    function schedule() { if (!timer) timer = window.setTimeout(run, 120); }
+
+    const style = document.createElement('style');
+    style.textContent = '.zsr-card-rating{font-size:.85rem;line-height:1.2;margin-top:.25rem}.zsr-card-stars{color:#f5a623;letter-spacing:1px}.zsr-card-count{opacity:.7;font-size:.75rem}';
+    document.head.appendChild(style);
+
+    schedule();
+    new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
+})();

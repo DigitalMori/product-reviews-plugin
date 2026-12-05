@@ -17,10 +17,15 @@ Customer reviews with star ratings on product pages, a moderation queue and rich
 - Every email has a link to stop review requests (a confirmation page: a mail scanner opening the link does not unsubscribe anyone); the choice lasts for later orders too.
 - The plugin sends them from a thread inside the app process (every 10 minutes). With several worker processes each runs its own thread, and the same request could be sent twice: run it with one worker or turn the emails off.
 
+## Stars on listings, shop replies, helpful votes
+- **Cards**: stars and count appear on product cards (catalog, carousels, saved layouts). This needs the core extension point on cards: `data-product-id` on the card and an empty `[data-product-card-extras]` slot inside it. One batched call (`GET /ratings?ids=`, up to 60 products, cached 60 s) serves a whole page.
+- **Shop replies**: staff answer a review from the moderation page (`product_reviews:moderate`); the reply shows under the review while it is published.
+- **Helpful votes**: signed-in customers mark a published review of someone else as helpful, once each, and can take it back. Guests see the count.
+- Replies and votes live in two new tables (`product_review_replies`, `product_review_votes`), created when the plugin is enabled; existing reviews are untouched.
+
 ## Limits
-- Stars appear on the product page, not yet on product cards or listings (that needs a core extension point for cards).
+- Needs a core with the card extension point; on an older core the product-page panel works and the cards simply show no stars.
 - The JSON-LD is added by the page script. If the core later emits its own `Product` markup, merge them.
-- No replies from the shop and no "helpful" votes.
 
 ## Tests
 `pytest app/plugins/product_reviews/tests`

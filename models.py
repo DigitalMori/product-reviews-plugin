@@ -29,6 +29,26 @@ class ProductReviewORM(Base):
     moderated_at = Column(DateTime, nullable=True)
 
 
+class ReviewReplyORM(Base):
+    """The shop's public answer to a review (one per review; shown only while the review is published)."""
+
+    __tablename__ = "product_review_replies"
+
+    review_id = Column(Integer, ForeignKey("product_reviews.id", ondelete="CASCADE"), primary_key=True)
+    body = Column(Text, nullable=False)
+    replied_at = Column(DateTime, nullable=False, default=utc_now)
+
+
+class ReviewVoteORM(Base):
+    """A customer's "helpful" vote: one per customer per review, erased with the account or the review."""
+
+    __tablename__ = "product_review_votes"
+
+    review_id = Column(Integer, ForeignKey("product_reviews.id", ondelete="CASCADE"), primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
+    created_at = Column(DateTime, nullable=False, default=utc_now)
+
+
 SCHEDULED = "SCHEDULED"
 SENT = "SENT"
 SKIPPED = "SKIPPED"

@@ -2,6 +2,7 @@
                 // Product Reviews plugin: star summary, reviews and the review form on the product page, plus Google rich-result markup.
                 (function zenshopProductReviews() {
                     const API = '/api/v1/plugins/product_reviews/products/{{ product.id | int }}/reviews';
+                    const ROOT = '/api/v1/plugins/product_reviews';
                     const SIGNED_IN = {{ (user is not none) | tojson }};
                     const PRODUCT = {{ {'name': product.name, 'image': (product.image_url or '')} | tojson }};
                     const T = {
@@ -15,7 +16,9 @@
                         pending: {{ _('Thank you! Your review will appear once it has been checked.') | tojson }},
                         published: {{ _('Thank you! Your review is now published.') | tojson }},
                         error: {{ _('The review could not be sent. Please try again.') | tojson }},
-                        outOf: {{ _('out of 5') | tojson }}, stars: {{ _('stars') | tojson }}
+                        outOf: {{ _('out of 5') | tojson }}, stars: {{ _('stars') | tojson }},
+                        shopReply: {{ _('Reply from the shop') | tojson }}, helpful: {{ _('Helpful') | tojson }},
+                        helpfulCount: {{ _('people found this helpful') | tojson }}
                     };
                     const PAGE = 10;
                     let offset = 0;
@@ -30,6 +33,8 @@
                         + '#zenshop-reviews .zsr-badge{font-size:.7rem;border:1px solid currentColor;border-radius:999px;padding:0 .5rem;margin-left:.5rem;opacity:.8}'
                         + '#zenshop-reviews .zsr-bar{display:flex;align-items:center;gap:.5rem;font-size:.8rem}#zenshop-reviews .zsr-bar i{display:block;height:6px;background:#f5a623;border-radius:3px}'
                         + '#zenshop-reviews form{display:grid;gap:.6rem;margin-top:1rem}#zenshop-reviews input[type=text],#zenshop-reviews textarea{width:100%;padding:.5rem;border:1px solid rgba(128,128,128,.4);border-radius:6px;background:transparent;color:inherit}'
+                        + '#zenshop-reviews .zsr-reply{margin:.6rem 0 0 1rem;padding:.5rem .8rem;border-left:3px solid #32c6a5;background:rgba(128,128,128,.08);border-radius:0 6px 6px 0;font-size:.9rem}'
+                        + '#zenshop-reviews .zsr-helpful{margin-top:.5rem;font-size:.8rem}#zenshop-reviews .zsr-helpful button{padding:.2rem .7rem;font-size:.8rem;background:transparent;color:inherit;border:1px solid rgba(128,128,128,.5)}#zenshop-reviews .zsr-helpful button[aria-pressed=true]{background:#32c6a5;color:#fff;border-color:#32c6a5}'
                         + '#zenshop-reviews button{padding:.6rem 1.2rem;border-radius:8px;border:0;cursor:pointer;background:#32c6a5;color:#fff}#zenshop-reviews .zsr-pick label{cursor:pointer;margin-right:.6rem}';
                     document.head.appendChild(style);
 
@@ -53,6 +58,43 @@
                         });
                     }
 
+                    const voted = new Set();
+
+                    function helpfulBox(r) {
+                        const box = el('div', 'zsr-helpful');
+                        let count = r.helpful || 0;
+                        const label = el('span');
+                        const sync = () => { label.textContent = count ? count + ' ' + T.helpfulCount : ''; };
+                        sync();
+                        if (SIGNED_IN) {
+                            const b = el('button', '', T.helpful); b.type = 'button'; b.setAttribute('data-review-id', String(r.id));
+                            const mark = () => b.setAttribute('aria-pressed', voted.has(r.id) ? 'true' : 'false');
+                            mark();
+                            b.addEventListener('click', async () => {
+                                const on = !voted.has(r.id);
+                                const res = await fetch(ROOT + '/reviews/' + r.id + '/helpful', { method: on ? 'POST' : 'DELETE', credentials: 'same-origin', headers: { 'X-CSRF-Token': csrf() } });
+                                if (!res.ok) return;   // for instance your own review: the button just does nothing
+                                const out = await res.json();
+                                if (on) voted.add(r.id); else voted.delete(r.id);
+                                count = out.helpful; mark(); sync();
+                            });
+                            box.append(b, document.createTextNode(' '));
+                            b.hidden = true; b.setAttribute('data-vote-btn', '1');
+                        }
+                        box.appendChild(label);
+                        return box;
+                    }
+
+                    async function loadVotes(reviews) {
+                        if (!SIGNED_IN || !reviews.length) return;
+                        const res = await fetch(ROOT + '/reviews/votes?ids=' + reviews.map((r) => r.id).join(','), { credentials: 'same-origin' });
+                        if (res.ok) (await res.json()).voted.forEach((id) => voted.add(id));
+                        list.querySelectorAll('button[data-vote-btn]').forEach((b) => {
+                            b.setAttribute('aria-pressed', voted.has(Number(b.getAttribute('data-review-id'))) ? 'true' : 'false');
+                            b.hidden = false;
+                        });
+                    }
+
                     function renderReview(r) {
                         const item = el('article', 'zsr-item'), top = el('div');
                         top.append(el('span', 'zsr-stars', stars(r.rating)), el('span', 'zsr-meta', ' ' + r.author + (r.date ? ' · ' + r.date : '')));
@@ -60,6 +102,13 @@
                         item.appendChild(top);
                         if (r.title) item.appendChild(el('strong', '', r.title));
                         item.appendChild(el('p', '', r.body)).style.whiteSpace = 'pre-line';
+                        if (r.reply) {
+                            const reply = el('div', 'zsr-reply');
+                            reply.append(el('strong', '', T.shopReply + (r.reply.date ? ' · ' + r.reply.date : '')), el('p', '', r.reply.body));
+                            reply.lastChild.style.whiteSpace = 'pre-line';
+                            item.appendChild(reply);
+                        }
+                        item.appendChild(helpfulBox(r));
                         return item;
                     }
 
@@ -78,6 +127,7 @@
                         const data = await res.json();
                         if (first) { renderSummary(data.summary); markup(data.summary); }
                         data.reviews.forEach((r) => list.appendChild(renderReview(r)));
+                        await loadVotes(data.reviews);
                         offset += data.reviews.length;
                         more.hidden = offset >= data.summary.count || !data.reviews.length;
                     }

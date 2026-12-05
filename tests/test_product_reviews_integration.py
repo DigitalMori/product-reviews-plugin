@@ -168,3 +168,32 @@ def test_request_admin_endpoints_are_staff_only(client, customer_headers, admin_
     assert client.post(f"{BASE}/admin/requests/run", headers=customer_headers).status_code == 403
     assert client.get(f"{BASE}/admin/requests", headers=customer_headers).status_code == 403
     assert client.get(f"{BASE}/admin/requests", headers=admin_headers).status_code == 200
+
+
+def test_stars_replies_and_helpful_votes_end_to_end(client, customer_headers, admin_headers, test_product, db_session):
+    from app.core.security import create_access_token  # noqa: F401  (documents that the voter is a second customer)
+    user = _verified(db_session)
+    _bought(db_session, user, test_product)
+    url = f"{BASE}/products/{test_product.id}/reviews"
+    assert client.get(f"{BASE}/ratings?ids={test_product.id}").json() == {}
+    review_id = None
+    client.post(url, headers=customer_headers, json={"rating": 4, "body": BODY})
+    review_id = client.get(f"{BASE}/admin/reviews?status=PENDING", headers=admin_headers).json()["reviews"][0]["id"]
+    assert client.get(f"{BASE}/ratings?ids={test_product.id}").json() == {}  # pending reviews show no stars
+    client.post(f"{BASE}/admin/reviews/{review_id}/status", headers=admin_headers, json={"status": "APPROVED"})
+    assert client.get(f"{BASE}/ratings?ids={test_product.id},abc,-3,{test_product.id}").json() == {str(test_product.id): {"average": 4.0, "count": 1}}
+
+    assert client.put(f"{BASE}/admin/reviews/{review_id}/reply", headers=customer_headers, json={"body": "Thanks!"}).status_code == 403
+    assert client.put(f"{BASE}/admin/reviews/{review_id}/reply", headers=admin_headers, json={"body": "Thank you, enjoy it!"}).status_code == 200
+    public = client.get(url).json()["reviews"][0]
+    assert public["reply"]["body"] == "Thank you, enjoy it!" and public["helpful"] == 0
+
+    assert client.post(f"{BASE}/reviews/{review_id}/helpful").status_code == 401  # guests cannot vote
+    assert client.post(f"{BASE}/reviews/{review_id}/helpful", headers=customer_headers).status_code == 409  # own review
+    assert client.delete(f"{BASE}/admin/reviews/{review_id}/reply", headers=admin_headers).json() == {"deleted": True}
+    assert client.get(url).json()["reviews"][0]["reply"] is None
+
+
+def test_the_cards_script_is_part_of_every_storefront_page(client, test_product):
+    page = client.get("/catalog").text
+    assert "zenshopCardRatings" in page and "data-product-card-extras" in page

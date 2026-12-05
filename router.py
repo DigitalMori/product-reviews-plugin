@@ -4,7 +4,7 @@ from typing import Any, Dict, Optional
 
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -26,12 +26,27 @@ router = APIRouter(prefix="/product_reviews", tags=["Plugin: Product Reviews"])
 MODERATE_PERMISSION = "product_reviews:moderate"
 read_limiter = InMemoryRateLimiter(requests_limit=120, window_seconds=60, name="product_reviews_read")
 write_limiter = InMemoryRateLimiter(requests_limit=10, window_seconds=3600, name="product_reviews_write")
+vote_limiter = InMemoryRateLimiter(requests_limit=60, window_seconds=3600, name="product_reviews_vote")
+
+
+def _ids(raw: str, limit: int) -> list:
+    """``"1,2,3"`` -> ``[1, 2, 3]``: numbers only, at most ``limit``."""
+    out = []
+    for part in (raw or "").split(","):
+        part = part.strip()
+        if part.isdigit() and len(part) <= 9:
+            out.append(int(part))
+    return out[:limit]
 
 
 class ReviewPayload(BaseModel):
     rating: int = Field(..., ge=1, le=5)
     title: Optional[str] = Field(default=None, max_length=300)
     body: str = Field(..., max_length=6000)
+
+
+class ReplyPayload(BaseModel):
+    body: str = Field(..., max_length=3000)
 
 
 class StatusPayload(BaseModel):
@@ -53,6 +68,34 @@ def _http(exc: Exception) -> HTTPException:
 
 
 _DOMAIN_ERRORS = (EntityNotFoundError, PermissionDeniedError, BusinessRuleViolationError, DomainValidationError)
+
+
+@router.get("/ratings", dependencies=[Depends(read_limiter)])
+def ratings(response: Response, ids: str = Query("", max_length=700), service: ReviewService = Depends(get_service)) -> Dict[str, Any]:
+    """Stars of many products in one call, for the cards of a listing: ``{product_id: {average, count}}``."""
+    response.headers["Cache-Control"] = "public, max-age=60"
+    return service.ratings(_ids(ids, 60))
+
+
+@router.get("/reviews/votes", dependencies=[Depends(read_limiter)])
+def my_votes(ids: str = Query("", max_length=400), user: UserInternal = Depends(get_storefront_user), service: ReviewService = Depends(get_service)) -> Dict[str, Any]:
+    return {"voted": service.my_votes(user.id, _ids(ids, 50))}
+
+
+@router.post("/reviews/{review_id}/helpful", dependencies=[Depends(vote_limiter)])
+def mark_helpful(review_id: int, user: UserInternal = Depends(get_storefront_user), service: ReviewService = Depends(get_service)) -> Dict[str, Any]:
+    try:
+        return {"helpful": service.vote(review_id, user.id, True)}
+    except _DOMAIN_ERRORS as exc:
+        raise _http(exc)
+
+
+@router.delete("/reviews/{review_id}/helpful", dependencies=[Depends(vote_limiter)])
+def unmark_helpful(review_id: int, user: UserInternal = Depends(get_storefront_user), service: ReviewService = Depends(get_service)) -> Dict[str, Any]:
+    try:
+        return {"helpful": service.vote(review_id, user.id, False)}
+    except _DOMAIN_ERRORS as exc:
+        raise _http(exc)
 
 
 @router.get("/products/{product_id}/reviews", dependencies=[Depends(read_limiter)])
@@ -88,7 +131,7 @@ def delete_own_review(review_id: int, user: UserInternal = Depends(get_storefron
 
 
 @router.get("/admin/reviews", dependencies=[Depends(require_permission(MODERATE_PERMISSION))])
-def admin_list(status_filter: Optional[str] = Query(None, alias="status", max_length=12), limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100000), db: Session = Depends(get_db)) -> Dict[str, Any]:
+def admin_list(status_filter: Optional[str] = Query(None, alias="status", max_length=12), limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100000), db: Session = Depends(get_db), service: ReviewService = Depends(get_service)) -> Dict[str, Any]:
     if status_filter and status_filter not in STATUSES:
         raise HTTPException(422, detail="Unknown status.")
     repo = ReviewRepository(db)
@@ -97,8 +140,8 @@ def admin_list(status_filter: Optional[str] = Query(None, alias="status", max_le
     return {
         "counts": repo.count_by_status(),
         "reviews": [
-            {**ReviewService.public_view(r), "status": r.status, "product_id": r.product_id, "product": names.get(r.product_id, ""), "created_at": r.created_at.isoformat() if r.created_at else None}
-            for r in rows
+            {**view, "status": r.status, "product_id": r.product_id, "product": names.get(r.product_id, ""), "created_at": r.created_at.isoformat() if r.created_at else None}
+            for r, view in zip(rows, service.views(rows))
         ],
     }
 
@@ -110,6 +153,23 @@ def admin_moderate(review_id: int, payload: StatusPayload, service: ReviewServic
     except _DOMAIN_ERRORS as exc:
         raise _http(exc)
     return {"id": review.id, "status": review.status}
+
+
+@router.put("/admin/reviews/{review_id}/reply", dependencies=[Depends(require_permission(MODERATE_PERMISSION))])
+def admin_reply(review_id: int, payload: ReplyPayload, service: ReviewService = Depends(get_service)) -> Dict[str, Any]:
+    try:
+        return service.reply(review_id, payload.body)
+    except _DOMAIN_ERRORS as exc:
+        raise _http(exc)
+
+
+@router.delete("/admin/reviews/{review_id}/reply", dependencies=[Depends(require_permission(MODERATE_PERMISSION))])
+def admin_remove_reply(review_id: int, service: ReviewService = Depends(get_service)) -> Dict[str, bool]:
+    try:
+        service.remove_reply(review_id)
+    except _DOMAIN_ERRORS as exc:
+        raise _http(exc)
+    return {"deleted": True}
 
 
 @router.delete("/admin/reviews/{review_id}", dependencies=[Depends(require_permission(MODERATE_PERMISSION))])

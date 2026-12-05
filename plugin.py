@@ -7,11 +7,12 @@ from app.core.i18n import N_
 from app.core.plugins import BasePlugin
 from app.plugins.product_reviews import runtime
 from app.plugins.product_reviews.config import AUTO_PUBLISH_KEY, REQUEST_CONSENT_KEY, REQUEST_DELAY_KEY, REQUIRE_PURCHASE_KEY
-from app.plugins.product_reviews.models import ProductReviewORM, ReviewOptOutORM, ReviewRequestORM
+from app.plugins.product_reviews.models import ProductReviewORM, ReviewOptOutORM, ReviewReplyORM, ReviewRequestORM, ReviewVoteORM
 from app.plugins.product_reviews.router import MODERATE_PERMISSION
 from app.plugins.product_reviews.router import router as product_reviews_router
 
 STOREFRONT_SCRIPT = "product_reviews/templates/storefront.jinja2"
+CARDS_SCRIPT = "product_reviews/templates/cards.jinja2"
 ADMIN_TEMPLATE = "product_reviews/templates/admin.jinja2"
 
 
@@ -20,7 +21,7 @@ class ProductReviewsPlugin(BasePlugin):
 
     id = "product_reviews"
     name = "Product Reviews"
-    version = "1.0.0"
+    version = "1.1.0"
     description = "Verified-buyer product reviews with star ratings, a moderation queue and rich-result markup for Google."
     author = "ZenShop Team"
 
@@ -39,16 +40,16 @@ class ProductReviewsPlugin(BasePlugin):
         return [{"code": MODERATE_PERMISSION, "description": N_("Approve, reject and delete product reviews")}]
 
     def get_models(self) -> List[Any]:
-        return [ProductReviewORM, ReviewRequestORM, ReviewOptOutORM]
+        return [ProductReviewORM, ReviewReplyORM, ReviewVoteORM, ReviewRequestORM, ReviewOptOutORM]
 
     def get_api_router(self) -> Optional[APIRouter]:
         return product_reviews_router
 
     def get_storefront_scripts(self) -> List[str]:
-        return [STOREFRONT_SCRIPT]
+        return [STOREFRONT_SCRIPT, CARDS_SCRIPT]
 
     def get_storefront_hooks(self) -> Dict[str, List[str]]:
-        return {"storefront_scripts": [STOREFRONT_SCRIPT]}
+        return {"storefront_scripts": [STOREFRONT_SCRIPT, CARDS_SCRIPT]}
 
     def get_navigation_items(self) -> List[Dict[str, Any]]:
         return [{

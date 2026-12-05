@@ -13,6 +13,9 @@ from app.plugins.product_reviews.repository import ReviewRepository
 TITLE_MAX = 120
 BODY_MIN = 10
 BODY_MAX = 2000
+REPLY_MIN = 2
+REPLY_MAX = 1000
+RATINGS_MAX_IDS = 60
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
@@ -104,7 +107,60 @@ class ReviewService:
 
     def published(self, product_id: int, limit: int = 10, offset: int = 0) -> Dict[str, Any]:
         items = self._reviews.approved(product_id, min(max(limit, 1), 50), max(offset, 0))
-        return {"summary": summarize(self._reviews.summary(product_id)), "reviews": [self.public_view(r) for r in items]}
+        return {"summary": summarize(self._reviews.summary(product_id)), "reviews": self.views(items)}
+
+    def views(self, reviews: List[ProductReviewORM]) -> List[Dict[str, Any]]:
+        """Public view of each review plus the shop's reply and the helpful count (read in two queries, not per review)."""
+        ids = [r.id for r in reviews]
+        replies, helpful = self._reviews.replies(ids), self._reviews.helpful_counts(ids)
+        out = []
+        for review in reviews:
+            view = self.public_view(review)
+            reply = replies.get(review.id)
+            view["reply"] = {"body": reply.body, "date": reply.replied_at.date().isoformat()} if reply else None
+            view["helpful"] = helpful.get(review.id, 0)
+            out.append(view)
+        return out
+
+    def ratings(self, product_ids: List[int]) -> Dict[str, Dict[str, Any]]:
+        """Average and count of the published reviews of up to ``RATINGS_MAX_IDS`` products (for the listing cards)."""
+        ids = list(dict.fromkeys(i for i in product_ids if isinstance(i, int) and i > 0))[:RATINGS_MAX_IDS]
+        return {str(pid): {"average": round(avg, 1), "count": count} for pid, (count, avg) in self._reviews.ratings(ids).items() if count}
+
+    def reply(self, review_id: int, body: Any) -> Dict[str, Any]:
+        review = self._reviews.get(review_id)
+        if review is None:
+            raise EntityNotFoundError("Review not found.")
+        text = clean_text(body, REPLY_MAX)
+        if len(text) < REPLY_MIN:
+            raise DomainValidationError("The reply is too short.")
+        now = self._clock()
+        self._reviews.set_reply(review_id, text, now)
+        self._reviews.commit()
+        return {"body": text, "date": now.date().isoformat()}
+
+    def remove_reply(self, review_id: int) -> None:
+        if self._reviews.get(review_id) is None:
+            raise EntityNotFoundError("Review not found.")
+        self._reviews.remove_reply(review_id)
+        self._reviews.commit()
+
+    def vote(self, review_id: int, user_id: int, helpful: bool = True) -> int:
+        """Mark a published review of someone else as helpful (or take the vote back); returns the new count."""
+        review = self._reviews.get(review_id)
+        if review is None or review.status != APPROVED:
+            raise EntityNotFoundError("Review not found.")
+        if review.user_id == user_id:
+            raise BusinessRuleViolationError("You cannot vote for your own review.")
+        if helpful:
+            self._reviews.add_vote(review_id, user_id, self._clock())
+        else:
+            self._reviews.remove_vote(review_id, user_id)
+        self._reviews.commit()
+        return self._reviews.helpful_counts([review_id]).get(review_id, 0)
+
+    def my_votes(self, user_id: int, review_ids: List[int]) -> List[int]:
+        return sorted(self._reviews.voted(user_id, review_ids[:50]))
 
     @staticmethod
     def public_view(review: ProductReviewORM) -> Dict[str, Any]:
