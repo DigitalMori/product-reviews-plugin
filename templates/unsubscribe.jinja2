@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex,nofollow">
+    <meta name="referrer" content="no-referrer">
+    <title>{{ _('Review requests') }}</title>
+    <style>body{font-family:Arial,sans-serif;max-width:480px;margin:15vh auto;padding:0 16px;color:#0f172a;text-align:center}
+    button{background:#32c6a5;color:#fff;border:0;padding:12px 24px;border-radius:8px;font-size:15px;cursor:pointer}</style>
+</head>
+<body>
+{% if mode == 'confirm' %}
+    <p>{{ _('Stop the emails asking for product reviews?') }}</p>
+    <p><button type="button" id="stop">{{ _('Yes, stop them') }}</button></p>
+    <p id="result" role="status"></p>
+    <script nonce="{{ script_nonce() }}">
+    document.getElementById('stop').addEventListener('click', async function () {
+      var csrf = document.cookie.match(/(?:^|;\s*)zenshop_csrf_token=([^;]+)/);
+      var headers = csrf ? { 'X-CSRF-Token': decodeURIComponent(csrf[1]) } : {};
+      var res = await fetch(location.pathname, { method: 'POST', headers: headers, credentials: 'same-origin' });
+      document.getElementById('result').textContent = res.ok ? {{ _('Done. You will not receive more review requests.') | tojson }} : {{ _('Something went wrong. Please try again.') | tojson }};
+      if (res.ok) document.getElementById('stop').remove();
+    });
+    </script>
+{% else %}
+    <p>{{ _('Done. You will not receive more review requests.') }}</p>
+{% endif %}
+</body>
+</html>

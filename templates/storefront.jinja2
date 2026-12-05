@@ -1,0 +1,128 @@
+{% if product %}
+                // Product Reviews plugin: star summary, reviews and the review form on the product page, plus Google rich-result markup.
+                (function zenshopProductReviews() {
+                    const API = '/api/v1/plugins/product_reviews/products/{{ product.id | int }}/reviews';
+                    const SIGNED_IN = {{ (user is not none) | tojson }};
+                    const PRODUCT = {{ {'name': product.name, 'image': (product.image_url or '')} | tojson }};
+                    const T = {
+                        title: {{ _('Customer reviews') | tojson }}, none: {{ _('No reviews yet.') | tojson }},
+                        verified: {{ _('Verified purchase') | tojson }}, more: {{ _('Show more reviews') | tojson }},
+                        write: {{ _('Write a review') | tojson }}, rating: {{ _('Your rating') | tojson }},
+                        reviewTitle: {{ _('Title (optional)') | tojson }}, reviewBody: {{ _('Your review') | tojson }},
+                        send: {{ _('Send review') | tojson }}, signIn: {{ _('Sign in to review this product.') | tojson }},
+                        purchaseRequired: {{ _('Only customers who bought this product can review it.') | tojson }},
+                        already: {{ _('You have already reviewed this product.') | tojson }},
+                        pending: {{ _('Thank you! Your review will appear once it has been checked.') | tojson }},
+                        published: {{ _('Thank you! Your review is now published.') | tojson }},
+                        error: {{ _('The review could not be sent. Please try again.') | tojson }},
+                        outOf: {{ _('out of 5') | tojson }}, stars: {{ _('stars') | tojson }}
+                    };
+                    const PAGE = 10;
+                    let offset = 0;
+
+                    function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
+                    function csrf() { const m = document.cookie.match(/(?:^|;\s*)zenshop_csrf_token=([^;]+)/); return m ? decodeURIComponent(m[1]) : ''; }
+                    function stars(n) { return '★'.repeat(n) + '☆'.repeat(5 - n); }
+
+                    const style = el('style');
+                    style.textContent = '#zenshop-reviews{max-width:860px;margin:2.5rem auto;padding:0 1rem}#zenshop-reviews .zsr-stars{color:#f5a623;letter-spacing:2px}'
+                        + '#zenshop-reviews .zsr-item{border-top:1px solid rgba(128,128,128,.25);padding:1rem 0}#zenshop-reviews .zsr-meta{font-size:.8rem;opacity:.7}'
+                        + '#zenshop-reviews .zsr-badge{font-size:.7rem;border:1px solid currentColor;border-radius:999px;padding:0 .5rem;margin-left:.5rem;opacity:.8}'
+                        + '#zenshop-reviews .zsr-bar{display:flex;align-items:center;gap:.5rem;font-size:.8rem}#zenshop-reviews .zsr-bar i{display:block;height:6px;background:#f5a623;border-radius:3px}'
+                        + '#zenshop-reviews form{display:grid;gap:.6rem;margin-top:1rem}#zenshop-reviews input[type=text],#zenshop-reviews textarea{width:100%;padding:.5rem;border:1px solid rgba(128,128,128,.4);border-radius:6px;background:transparent;color:inherit}'
+                        + '#zenshop-reviews button{padding:.6rem 1.2rem;border-radius:8px;border:0;cursor:pointer;background:#32c6a5;color:#fff}#zenshop-reviews .zsr-pick label{cursor:pointer;margin-right:.6rem}';
+                    document.head.appendChild(style);
+
+                    const root = el('section'); root.id = 'zenshop-reviews'; root.setAttribute('aria-label', T.title);
+                    const head = el('div'), list = el('div'), more = el('button', '', T.more), formBox = el('div');
+                    more.type = 'button'; more.hidden = true;
+                    root.append(head, list, more, formBox);
+                    (document.querySelector('[data-zen-reviews]') || document.querySelector('main') || document.body).appendChild(root);
+
+                    function renderSummary(s) {
+                        head.replaceChildren(el('h2', '', T.title));
+                        if (!s.count) { head.appendChild(el('p', '', T.none)); return; }
+                        const line = el('p');
+                        line.append(el('span', 'zsr-stars', stars(Math.round(s.average))), document.createTextNode(' ' + s.average.toFixed(1) + ' ' + T.outOf + ' · ' + s.count));
+                        head.appendChild(line);
+                        [5, 4, 3, 2, 1].forEach((r) => {
+                            const row = el('div', 'zsr-bar'), bar = el('i');
+                            bar.style.width = (100 * (s.distribution[r] || 0) / s.count) + 'px';
+                            row.append(el('span', '', r + ' ' + T.stars), bar, el('span', '', String(s.distribution[r] || 0)));
+                            head.appendChild(row);
+                        });
+                    }
+
+                    function renderReview(r) {
+                        const item = el('article', 'zsr-item'), top = el('div');
+                        top.append(el('span', 'zsr-stars', stars(r.rating)), el('span', 'zsr-meta', ' ' + r.author + (r.date ? ' · ' + r.date : '')));
+                        if (r.verified) top.appendChild(el('span', 'zsr-badge', T.verified));
+                        item.appendChild(top);
+                        if (r.title) item.appendChild(el('strong', '', r.title));
+                        item.appendChild(el('p', '', r.body)).style.whiteSpace = 'pre-line';
+                        return item;
+                    }
+
+                    function markup(s) {
+                        if (!s.count) return;
+                        const data = { '@context': 'https://schema.org', '@type': 'Product', name: PRODUCT.name,
+                            aggregateRating: { '@type': 'AggregateRating', ratingValue: s.average, reviewCount: s.count, bestRating: 5, worstRating: 1 } };
+                        if (PRODUCT.image) data.image = new URL(PRODUCT.image, location.origin).href;
+                        const tag = el('script'); tag.type = 'application/ld+json'; tag.textContent = JSON.stringify(data);
+                        document.head.appendChild(tag);
+                    }
+
+                    async function load(first) {
+                        const res = await fetch(API + '?limit=' + PAGE + '&offset=' + offset, { credentials: 'same-origin' });
+                        if (!res.ok) return;
+                        const data = await res.json();
+                        if (first) { renderSummary(data.summary); markup(data.summary); }
+                        data.reviews.forEach((r) => list.appendChild(renderReview(r)));
+                        offset += data.reviews.length;
+                        more.hidden = offset >= data.summary.count || !data.reviews.length;
+                    }
+                    more.addEventListener('click', () => load(false));
+
+                    function note(text) { formBox.replaceChildren(el('p', '', text)); }
+
+                    function buildForm() {
+                        const form = el('form'), pick = el('div', 'zsr-pick');
+                        form.setAttribute('aria-label', T.write);
+                        pick.appendChild(el('span', '', T.rating + ': '));
+                        for (let n = 5; n >= 1; n--) {
+                            const label = el('label'), input = el('input');
+                            input.type = 'radio'; input.name = 'rating'; input.value = String(n); input.required = true;
+                            label.append(input, document.createTextNode(' ' + n + '★'));
+                            pick.appendChild(label);
+                        }
+                        const title = el('input'); title.type = 'text'; title.maxLength = 120; title.placeholder = T.reviewTitle; title.setAttribute('aria-label', T.reviewTitle);
+                        const body = el('textarea'); body.rows = 5; body.required = true; body.minLength = 10; body.maxLength = 2000; body.placeholder = T.reviewBody; body.setAttribute('aria-label', T.reviewBody);
+                        const send = el('button', '', T.send); send.type = 'submit';
+                        form.append(pick, title, body, send);
+                        form.addEventListener('submit', async (e) => {
+                            e.preventDefault();
+                            const rating = form.querySelector('input[name=rating]:checked');
+                            send.disabled = true;
+                            const res = await fetch(API, { method: 'POST', credentials: 'same-origin',
+                                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf() },
+                                body: JSON.stringify({ rating: Number(rating && rating.value), title: title.value, body: body.value }) });
+                            if (res.ok) { const out = await res.json(); note(out.status === 'APPROVED' ? T.published : T.pending); }
+                            else { send.disabled = false; let msg = T.error; try { const d = await res.json(); if (typeof d.detail === 'string') msg = d.detail; } catch (_) {} formBox.querySelector('p') || formBox.appendChild(el('p')); formBox.querySelector('p').textContent = msg; }
+                        });
+                        formBox.replaceChildren(el('h3', '', T.write), form, el('p'));
+                    }
+
+                    async function setupForm() {
+                        if (!SIGNED_IN) { const a = el('a', '', T.signIn); a.href = '/login'; formBox.replaceChildren(a); return; }
+                        const res = await fetch(API + '/eligibility', { credentials: 'same-origin' });
+                        if (!res.ok) return;
+                        const state = await res.json();
+                        if (state.can_review) buildForm();
+                        else if (state.reason === 'already_reviewed') note(state.status === 'PENDING' ? T.pending : T.already);
+                        else if (state.reason === 'purchase_required') note(T.purchaseRequired);
+                    }
+
+                    load(true);
+                    setupForm();
+                })();
+{% endif %}
