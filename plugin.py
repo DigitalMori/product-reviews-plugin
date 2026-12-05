@@ -3,6 +3,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter
 from sqlalchemy.orm import Session
 
+from app.core.background import PeriodicJob
 from app.core.i18n import N_
 from app.core.plugins import BasePlugin
 from app.plugins.product_reviews import runtime
@@ -21,20 +22,19 @@ class ProductReviewsPlugin(BasePlugin):
 
     id = "product_reviews"
     name = "Product Reviews"
-    version = "1.1.0"
+    version = "1.1.1"
     description = "Verified-buyer product reviews with star ratings, a moderation queue and rich-result markup for Google."
     author = "ZenShop Team"
 
     def __init__(self) -> None:
         runtime.subscribe()
-        runtime.worker().start()
-
-    def on_enable(self, session: Session) -> None:
-        runtime.worker().start()
 
     def on_uninstall(self, session: Session) -> None:
         runtime.unsubscribe()
-        runtime.worker().stop()
+
+    def get_background_jobs(self) -> List[Any]:
+        """The core runs this one job, on one worker process per period, only while the plugin is enabled."""
+        return [PeriodicJob(name="review-requests", run=runtime.send_due_requests, interval_seconds=600, first_delay_seconds=120)]
 
     def get_permissions(self) -> List[Dict[str, str]]:
         return [{"code": MODERATE_PERMISSION, "description": N_("Approve, reject and delete product reviews")}]

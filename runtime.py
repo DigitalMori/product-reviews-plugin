@@ -1,8 +1,6 @@
-"""Composition root: the order event subscription and the thread that sends the review requests that fall due."""
+"""Composition root: the order event subscription and the job that sends the review requests that fall due."""
 
 import logging
-import threading
-from functools import lru_cache
 from typing import Any, Optional
 
 from app.core.collaborators import get_event_bus
@@ -40,32 +38,3 @@ def send_due_requests() -> Optional[PassResult]:
         return RequestService(
             RequestRepository(session), core.CoreOrders(session), core.CoreRecipients(session), core.mailer_for(session), core.config_of(session),
         ).run()
-
-
-class _Worker:
-    def __init__(self) -> None:
-        self._stop = threading.Event()
-        self._thread: Optional[threading.Thread] = None
-        self._lock = threading.Lock()
-
-    def start(self) -> None:
-        with self._lock:
-            if self._thread is None or not self._thread.is_alive():
-                self._stop.clear()
-                self._thread = threading.Thread(target=self._loop, name="product-review-requests", daemon=True)
-                self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-
-    def _loop(self) -> None:
-        while not self._stop.wait(INTERVAL_SECONDS):
-            try:
-                send_due_requests()
-            except Exception as exc:  # the thread must survive database or mail errors
-                logger.error("Review requests pass failed: %s", exc, exc_info=True)
-
-
-@lru_cache(maxsize=1)
-def worker() -> _Worker:
-    return _Worker()

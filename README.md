@@ -15,7 +15,7 @@ Customer reviews with star ratings on product pages, a moderation queue and rich
 - One email per order, listing up to 3 products the customer has not reviewed yet, each linking to its page. The order must still be shipped or completed when the email is due.
 - Sent only to active customers with a verified address who agreed to marketing email (*Ask only customers who accept marketing email*). Whether you may write to the others depends on your legal basis: confirm it before turning that off.
 - Every email has a link to stop review requests (a confirmation page: a mail scanner opening the link does not unsubscribe anyone); the choice lasts for later orders too.
-- The plugin sends them from a thread inside the app process (every 10 minutes). With several worker processes each runs its own thread, and the same request could be sent twice: run it with one worker or turn the emails off.
+- The core runs the plugin's scheduled job under a shared lease, so with several worker processes it runs once per period (needs a core with `BackgroundJobsProvider`).
 
 ## Stars on listings, shop replies, helpful votes
 - **Cards**: stars and count appear on product cards (catalog, carousels, saved layouts). This needs the core extension point on cards: `data-product-id` on the card and an empty `[data-product-card-extras]` slot inside it. One batched call (`GET /ratings?ids=`, up to 60 products, cached 60 s) serves a whole page.
