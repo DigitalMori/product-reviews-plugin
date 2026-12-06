@@ -117,8 +117,23 @@
                         const data = { '@context': 'https://schema.org', '@type': 'Product', name: PRODUCT.name,
                             aggregateRating: { '@type': 'AggregateRating', ratingValue: s.average, reviewCount: s.count, bestRating: 5, worstRating: 1 } };
                         if (PRODUCT.image) data.image = new URL(PRODUCT.image, location.origin).href;
-                        const tag = el('script'); tag.type = 'application/ld+json'; tag.textContent = JSON.stringify(data);
-                        document.head.appendChild(tag);
+                        // One Product node per page: add the rating to the one the store already embeds (same @id).
+                        let merged = false;
+                        document.querySelectorAll('script[type="application/ld+json"][data-zen-ld]').forEach((script) => {
+                            if (merged) return;
+                            try {
+                                const node = JSON.parse(script.textContent);
+                                if (node && node['@type'] === 'Product') {
+                                    node.aggregateRating = data.aggregateRating;
+                                    script.textContent = JSON.stringify(node);
+                                    merged = true;
+                                }
+                            } catch (e) { /* not ours: leave it */ }
+                        });
+                        if (!merged) {
+                            const tag = el('script'); tag.type = 'application/ld+json'; tag.textContent = JSON.stringify(data);
+                            document.head.appendChild(tag);
+                        }
                     }
 
                     async function load(first) {
